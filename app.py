@@ -8,6 +8,7 @@ from sklearn.cluster import KMeans, DBSCAN, AgglomerativeClustering
 from sklearn.mixture import GaussianMixture
 from sklearn.decomposition import PCA
 from sklearn.impute import SimpleImputer, KNNImputer
+from scipy.optimize import linear_sum_assignment
 
 # --- Configuration & Styling ---
 st.set_page_config(
@@ -134,16 +135,25 @@ def main():
     """)
     st.markdown("---")
 
+    # --- Sidebar Controls ---
+    st.sidebar.header("🛠️ Configuration")
+    
+    # Year Selection
+    selected_year = st.sidebar.slider(
+        "Select Data Year", 
+        min_value=2000, 
+        max_value=2023, 
+        value=2022, 
+        step=1
+    )
+    
     # Load Data
-    with st.spinner("Fetching latest data from the World Bank API..."):
-        df_raw = load_data(year=2022)
+    with st.spinner(f"Fetching {selected_year} data from the World Bank API..."):
+        df_raw = load_data(year=selected_year)
 
     if df_raw is None:
         st.stop()
 
-    # --- Sidebar Controls ---
-    st.sidebar.header("🛠️ Configuration")
-    
     # Feature Selection
     selected_features = st.sidebar.multiselect(
         "Select Features for Clustering:",
@@ -224,6 +234,66 @@ def main():
     # Fit Model and Predict
     try:
         cluster_labels = model.fit_predict(data_scaled)
+        
+        # --- Hungarian Algorithm for Cluster Alignment ---
+        # When scrubbing years, algorithms randomly assign cluster IDs (0, 1, 2) to spatial groups. 
+        # This causes the map colors to blink/shuffle wildly even if the actual spatial clusters are identical.
+        # We align the current year's labels to the reference year (2022) to keep colors stable.
+        
+        if selected_year != 2022 and 'Cluster_Label' not in df_clean.columns:
+            # We need to compute the 2022 reference clusters to align against
+            with st.spinner("Aligning clusters to 2022 reference (Hungarian Algorithm)..."):
+                df_ref = load_data(year=2022)
+                if df_ref is not None:
+                    df_ref_selected = df_ref[selected_features].copy()
+                    
+                    if impute_strategy == "Drop rows with missing data":
+                        df_ref_clean = df_ref_selected.dropna()
+                    elif impute_strategy == "K-Neighbors":
+                        imputer_ref = KNNImputer(n_neighbors=n_neighbors)
+                        df_ref_clean = pd.DataFrame(imputer_ref.fit_transform(df_ref_selected), index=df_ref_selected.index, columns=df_ref_selected.columns)
+                    else:
+                        imputer_ref = SimpleImputer(strategy=impute_strategy.lower())
+                        df_ref_clean = pd.DataFrame(imputer_ref.fit_transform(df_ref_selected), index=df_ref_selected.index, columns=df_ref_selected.columns)
+                    
+                    # Only align countries that exist in both the reference year and the current year
+                    common_countries = df_clean.index.intersection(df_ref_clean.index)
+                    if len(common_countries) > 0:
+                        ref_scaled = scaler.transform(df_ref_clean.loc[common_countries])
+                        ref_labels = model.fit_predict(ref_scaled)
+                        
+                        current_labels_common = cluster_labels[df_clean.index.get_indexer(common_countries)]
+                        
+                        # Build a contingency table (cost matrix) mapping current labels to reference labels
+                        # We want to maximize overlap, so we negate the counts for the linear sum assignment (which minimizes cost)
+                        unique_current = np.unique(current_labels_common)
+                        unique_ref = np.unique(ref_labels)
+                        
+                        # Handle noise (-1) separately, don't align it
+                        unique_current = unique_current[unique_current != -1]
+                        unique_ref = unique_ref[unique_ref != -1]
+                        
+                        cost_matrix = np.zeros((len(unique_current), len(unique_ref)))
+                        for i, c_label in enumerate(unique_current):
+                            for j, r_label in enumerate(unique_ref):
+                                overlap = np.sum((current_labels_common == c_label) & (ref_labels == r_label))
+                                cost_matrix[i, j] = -overlap
+                                
+                        row_ind, col_ind = linear_sum_assignment(cost_matrix)
+                        
+                        # Create a mapping dictionary
+                        mapping = {}
+                        for i, j in zip(row_ind, col_ind):
+                            mapping[unique_current[i]] = unique_ref[j]
+                            
+                        # Apply mapping to ALL cluster labels for the current year
+                        aligned_labels = np.copy(cluster_labels)
+                        for i in range(len(aligned_labels)):
+                            if aligned_labels[i] in mapping:
+                                aligned_labels[i] = mapping[aligned_labels[i]]
+                                
+                        cluster_labels = aligned_labels
+
         df_clean['Cluster'] = cluster_labels
         # Make Cluster a string type for categorical coloring in Plotly
         df_clean['Cluster_Label'] = df_clean['Cluster'].apply(lambda x: 'Noise' if x == -1 else f'Cluster {x}')
@@ -297,38 +367,75 @@ def main():
     st.markdown("---")
     st.subheader("🌌 Cluster Dimensionality Reduction (PCA)")
     
-    # Apply PCA for 2D visualization
+    # 3D Option Toggle
+    if len(selected_features) >= 3:
+        pca_dimensions = st.radio("PCA View Dimensions", ("2D", "3D"), horizontal=True)
+    else:
+        pca_dimensions = "2D"
+    
+    # Apply PCA for 2D/3D visualization
     if len(selected_features) > 2:
-        pca = PCA(n_components=2)
+        n_components = 3 if pca_dimensions == "3D" else 2
+        pca = PCA(n_components=n_components)
         pca_result = pca.fit_transform(data_scaled)
         
-        df_pca = pd.DataFrame(data=pca_result, columns=['Principal Component 1', 'Principal Component 2'], index=df_clean.index)
-        df_pca['Cluster_Label'] = df_clean['Cluster_Label']
-        
-        fig_pca = px.scatter(
-            df_pca.reset_index(),
-            x='Principal Component 1',
-            y='Principal Component 2',
-            color='Cluster_Label',
-            hover_name='Country',
-            title="2D PCA View of the Clusters",
-            color_discrete_map=color_map,
-            opacity=0.8
-        )
-        
-        # Style the PCA Plot
-        fig_pca.update_traces(marker=dict(size=10, line=dict(width=1, color='DarkSlateGrey')))
-        fig_pca.update_layout(
-             paper_bgcolor="rgba(0,0,0,0)",
-             plot_bgcolor="rgba(0,0,0,0)",
-             font=dict(color="#E2E8F0", family="Inter, sans-serif"),
-             title_font=dict(size=20, color="#ffffff"),
-             xaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568'),
-             yaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568')
-        )
-        st.plotly_chart(fig_pca, use_container_width=True)
-        
-        st.caption(f"*Explained Variance by 2 Components: {sum(pca.explained_variance_ratio_):.2%}*")
+        if pca_dimensions == "2D":
+            df_pca = pd.DataFrame(data=pca_result, columns=['Principal Component 1', 'Principal Component 2'], index=df_clean.index)
+            df_pca['Cluster_Label'] = df_clean['Cluster_Label']
+            
+            fig_pca = px.scatter(
+                df_pca.reset_index(),
+                x='Principal Component 1',
+                y='Principal Component 2',
+                color='Cluster_Label',
+                hover_name='Country',
+                title="2D PCA View of the Clusters",
+                color_discrete_map=color_map,
+                opacity=0.8
+            )
+            
+            fig_pca.update_traces(marker=dict(size=10, line=dict(width=1, color='DarkSlateGrey')))
+            fig_pca.update_layout(
+                 paper_bgcolor="rgba(0,0,0,0)",
+                 plot_bgcolor="rgba(0,0,0,0)",
+                 font=dict(color="#E2E8F0", family="Inter, sans-serif"),
+                 title_font=dict(size=20, color="#ffffff"),
+                 xaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568'),
+                 yaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568')
+            )
+            st.plotly_chart(fig_pca, use_container_width=True)
+            
+        else:
+            df_pca = pd.DataFrame(data=pca_result, columns=['Principal Component 1', 'Principal Component 2', 'Principal Component 3'], index=df_clean.index)
+            df_pca['Cluster_Label'] = df_clean['Cluster_Label']
+            
+            fig_pca = px.scatter_3d(
+                df_pca.reset_index(),
+                x='Principal Component 1',
+                y='Principal Component 2',
+                z='Principal Component 3',
+                color='Cluster_Label',
+                hover_name='Country',
+                title="3D PCA View of the Clusters",
+                color_discrete_map=color_map,
+                opacity=0.8
+            )
+            
+            fig_pca.update_traces(marker=dict(size=6, line=dict(width=0.5, color='DarkSlateGrey')))
+            fig_pca.update_layout(
+                 paper_bgcolor="rgba(0,0,0,0)",
+                 plot_bgcolor="rgba(0,0,0,0)",
+                 font=dict(color="#E2E8F0", family="Inter, sans-serif"),
+                 title_font=dict(size=20, color="#ffffff"),
+                 scene=dict(
+                    xaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568', backgroundcolor='rgba(0,0,0,0)'),
+                    yaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568', backgroundcolor='rgba(0,0,0,0)'),
+                    zaxis=dict(showgrid=True, gridcolor='#2d3039', zerolinecolor='#4A5568', backgroundcolor='rgba(0,0,0,0)')
+                 )
+            )
+            st.plotly_chart(fig_pca, use_container_width=True)
+
+        st.caption(f"*Explained Variance by {n_components} Components: {sum(pca.explained_variance_ratio_):.2%}*")
     elif len(selected_features) == 2:
         st.info("Showing direct 2D scatter plot since exactly 2 features are selected.")
         fig_scatter = px.scatter(
