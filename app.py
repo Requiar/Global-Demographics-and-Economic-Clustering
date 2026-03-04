@@ -139,12 +139,11 @@ def main():
     st.sidebar.header("🛠️ Configuration")
     
     # Year Selection
-    selected_year = st.sidebar.slider(
+    years_list = list(range(2023, 1999, -1)) # 2023 down to 2000
+    selected_year = st.sidebar.selectbox(
         "Select Data Year", 
-        min_value=2000, 
-        max_value=2023, 
-        value=2022, 
-        step=1
+        options=years_list,
+        index=years_list.index(2022) # Default to 2022
     )
     
     # Load Data
