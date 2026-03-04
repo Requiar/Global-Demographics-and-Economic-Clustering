@@ -45,14 +45,14 @@ Build an interactive Streamlit application in Python that applies clustering alg
 - Added `KNNImputer` to provide K-Neighbors imputation for robust missing data handling.
 - Overhauled the UI utilizing `st.markdown`, custom CSS, and Streamlit config (`.streamlit/config.toml`) to enforce a premium, dark-cyan monospace theme.
 - Updated Plotly visualizations to use custom `custom_colors` mapping to ensure high contrast against the dark background.
-- Interactivity: Added an interactive Year selection slider (2000-2023).
+- Interactivity: Added an interactive Year selection dropdown (2000-2023).
 - Visualization: Added an interactive 3D toggle to the PCA scatter plot.
 - Algorithm Stability: Implemented the **Hungarian Algorithm** (`scipy.optimize.linear_sum_assignment`) to perfectly map timeline cluster labels against 2022 reference labels so visual colors do not scramble when the timeline is scrubbed.
 
 ## 4. Execution Steps
 1. **[X] Initialize Project:** Install dependencies, create `README.md`.
 2. **[X] Data Preparation:** Access the World Bank API via `wbgapi`.
-3. **[X] Draft App Framework:** Build main `app.py` script with dynamic timeline scrubbing.
+3. **[X] Draft App Framework:** Build main `app.py` script with dynamic timeline selection via dropdown.
 4. **[X] Implement ML Pipeline:** Imputation (Mean/Median/KNN), Scaling, and Clustering (K-Means/DBSCAN/Agglomerative/GMM). Implement Hungarian overlap mapping for stable chronology colors.
 5. **[X] Add Visuals:** Add Plotly interactive maps and a PCA 2D/3D toggle view.
 6. **[X] Iterate & Polish:** Custom Dark Cyan CSS, Monospace styling, and final Github deployment.

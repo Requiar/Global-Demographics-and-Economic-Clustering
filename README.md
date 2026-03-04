@@ -4,7 +4,7 @@ An interactive Streamlit web application that uses machine learning algorithms t
 
 ## Features
 - **Live Data Fetching:** Directly queries the World Bank API via `wbgapi` for the most recent data (spanning 2000-2023).
-- **Interactive Year Timeline:** Scrub through two decades of historical data to see how global clusters shift over time.
+- **Interactive Year Timeline:** Use the dropdown selector to look through two decades of historical data and see how global clusters shift over time.
 - **Multiple Algorithms:** Choose between K-Means, DBSCAN, Agglomerative Clustering, and Gaussian Mixture Models (GMM).
 - **Intelligent Cluster Alignment:** Utilizes the Hungarian Algorithm (Linear Sum Assignment) to map historical clusters to a reference year (2022) so color representations and cluster meanings remain stable when scrubbing across the timeline.
 - **Dimensionality Reduction:** View the high-dimensional clusters on a 2D or interactive 3D PCA scatter plot.
